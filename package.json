@@ -1,0 +1,49 @@
+{
+  "name": "studioforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "StudioForge — Personal Local-First Non-Linear Video Editing Studio",
+  "main": "dist-electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev:vite": "vite --port 5173 --strictPort",
+    "build:electron": "node scripts/build-electron.mjs",
+    "dev:electron": "node scripts/dev-electron.mjs",
+    "dev": "concurrently -k -n VITE,ELECTRON -c cyan,blue \"npm run dev:vite\" \"npm run dev:electron\"",
+    "build": "npm run typecheck && vite build && npm run build:electron",
+    "start": "npm run build && node scripts/start-electron.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.17.0",
+    "tailwind-merge": "^2.6.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@types/node": "^20.17.12",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@types/sql.js": "^1.16.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "electron": "^33.2.1",
+    "jsdom": "^25.0.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8",
+    "wait-on": "^8.0.2"
+  }
+}

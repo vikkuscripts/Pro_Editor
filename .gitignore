@@ -1,1 +1,8 @@
-node modules
+node_modules/
+dist/
+dist-electron/
+playwright-report/
+test-results/
+*.log
+.DS_Store
+Thumbs.db
