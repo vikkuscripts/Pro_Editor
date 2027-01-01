@@ -1,13 +1,19 @@
-import { AlertTriangle, Cpu, HardDrive, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Cpu, FolderArchive, HardDrive, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { HARDWARE_OPTIMIZATION_DEFAULTS, PROXY_PROFILES } from '@shared/hardware';
 import { Button } from '@/components/ui/Button';
 import { useProjectStore } from '@/stores/useProjectStore';
 import { useSystemStore } from '@/stores/useSystemStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { promptCollectProjectAssets } from '@/utils/dialogActions';
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function SettingsModal() {
   const open = useWorkspaceStore((s) => s.settingsModalOpen);
   const setOpen = useWorkspaceStore((s) => s.setSettingsModalOpen);
+  const showNotice = useWorkspaceStore((s) => s.showNotice);
 
   const project = useProjectStore((s) => s.project);
   const updateProjectSettings = useProjectStore((s) => s.updateProjectSettings);
@@ -16,8 +22,10 @@ export function SettingsModal() {
   const capabilities = useSystemStore((s) => s.capabilities);
   const metrics = useSystemStore((s) => s.metrics);
   const jobs = useSystemStore((s) => s.jobs);
+  const cacheInfo = useSystemStore((s) => s.cacheInfo);
   const loadingCapabilities = useSystemStore((s) => s.loadingCapabilities);
   const refreshCapabilities = useSystemStore((s) => s.refreshCapabilities);
+  const clearCache = useSystemStore((s) => s.clearCache);
 
   if (!open) return null;
 
@@ -33,7 +41,7 @@ export function SettingsModal() {
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-studio-accent" />
             <h2 className="text-sm font-semibold text-studio-text">
-              StudioForge Settings & Hardware Diagnostics
+              StudioForge Settings, Cache & Hardware Diagnostics
             </h2>
           </div>
           <Button size="icon" variant="ghost" onClick={() => setOpen(false)}>
@@ -66,8 +74,8 @@ export function SettingsModal() {
 
             {!isElectron ? (
               <p className="text-studio-muted">
-                Running in web-only shell. Launch via Electron (`npm run dev` or `npm start`) to
-                probe native FFmpeg, FFprobe, and Intel Quick Sync Video capabilities.
+                Running in web-only shell. Launch via Electron to probe native FFmpeg, FFprobe,
+                and Intel Quick Sync Video capabilities.
               </p>
             ) : capabilities ? (
               <div className="space-y-2 font-mono text-2xs">
@@ -119,11 +127,37 @@ export function SettingsModal() {
             )}
           </div>
 
-          {/* System Monitor & 8 GB RAM / Core i3 Profile */}
+          {/* System Monitor & Disk Cache */}
           <div className="rounded-md border border-studio-border bg-studio-elevated/40 p-3 space-y-2.5">
-            <div className="flex items-center gap-2 font-semibold text-studio-text">
-              <HardDrive className="w-4 h-4 text-studio-accent" />
-              <span>Resource Monitor & 8 GB / Core i3 Profile</span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold text-studio-text">
+                <HardDrive className="w-4 h-4 text-studio-accent" />
+                <span>Resource Monitor, Cache & Portability</span>
+              </div>
+              <div className="flex gap-1.5">
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={!isElectron}
+                  onClick={() => void promptCollectProjectAssets()}
+                >
+                  <FolderArchive className="w-3 h-3" />
+                  <span>Collect Assets</span>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={!isElectron}
+                  onClick={() => {
+                    void clearCache().then(() =>
+                      showNotice('success', 'Cleared thumbnail, proxy, and waveform disk caches.'),
+                    );
+                  }}
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear Cache</span>
+                </Button>
+              </div>
             </div>
 
             {metrics ? (
@@ -155,9 +189,17 @@ export function SettingsModal() {
               <p className="text-studio-muted text-2xs">
                 Default limits: max {HARDWARE_OPTIMIZATION_DEFAULTS.maxConcurrentHeavyJobs} heavy
                 job at a time, default proxy {PROXY_PROFILES['540p'].width}×
-                {PROXY_PROFILES['540p'].height}, default preview{' '}
-                {HARDWARE_OPTIMIZATION_DEFAULTS.defaultPreviewQuality}.
+                {PROXY_PROFILES['540p'].height}.
               </p>
+            )}
+
+            {cacheInfo && (
+              <div className="p-2 rounded bg-studio-bg border border-studio-border font-mono text-2xs text-studio-muted flex flex-wrap justify-between gap-2">
+                <span>Thumbnails: {formatMb(cacheInfo.thumbnailsBytes)}</span>
+                <span>Proxies: {formatMb(cacheInfo.proxiesBytes)}</span>
+                <span>Waveforms: {formatMb(cacheInfo.waveformsBytes)}</span>
+                <span className="text-studio-text">Total: {formatMb(cacheInfo.totalBytes)}</span>
+              </div>
             )}
 
             <label className="flex items-center justify-between p-2 rounded bg-studio-bg border border-studio-border cursor-pointer">

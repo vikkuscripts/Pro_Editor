@@ -109,5 +109,8 @@ describe('StudioForge dark workspace UI', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Keyframes' }));
     expect(screen.getByText('Keyframe Interpolation Engine')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Mixer' }));
+    expect(screen.getByText('Master Output')).toBeInTheDocument();
   });
 });

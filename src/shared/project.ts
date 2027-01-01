@@ -17,6 +17,7 @@ export interface ProjectSettings {
   proxyProfile: ProxyProfileId;
   hardwareAcceleration: boolean;
   encodingThreads: number;
+  masterVolumeDb: number;
 }
 
 export interface MediaAsset {
@@ -34,6 +35,7 @@ export interface MediaAsset {
   codec: string | null;
   fileSize: number;
   thumbnailPath: string | null;
+  waveformPath?: string | null;
   proxyPath: string | null;
   proxyStatus: 'none' | 'queued' | 'generating' | 'ready' | 'failed';
   importedAt: string;
@@ -95,6 +97,27 @@ export interface ClipTransition {
   direction?: 'left' | 'right' | 'up' | 'down';
 }
 
+export interface TextOverlayConfig {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: 'normal' | 'bold';
+  color: string;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  outlineColor: string;
+  outlineWidth: number;
+  shadow: boolean;
+  align: 'left' | 'center' | 'right';
+  animation: 'none' | 'fade' | 'slide-up' | 'zoom';
+  template: 'plain' | 'lower-third' | 'opening-title' | 'ending-title';
+}
+
+export interface SpeedRampPoint {
+  frameOffset: number;
+  speed: number;
+}
+
 export interface TimelineClip {
   id: string;
   assetId: string;
@@ -106,7 +129,9 @@ export interface TimelineClip {
   sourceInFrame: number;
   sourceOutFrame: number;
   speed: number;
+  speedRamp?: SpeedRampPoint[];
   reverse: boolean;
+  freezeFrame?: boolean;
   transform: TransformConfig;
   crop: CropConfig;
   volumeDb: number;
@@ -118,6 +143,7 @@ export interface TimelineClip {
   groupId: string | null;
   transitionIn: ClipTransition | null;
   transitionOut: ClipTransition | null;
+  textConfig?: TextOverlayConfig;
 }
 
 export interface Track {
@@ -178,6 +204,78 @@ export function createDefaultCrop(): CropConfig {
   };
 }
 
+export function createDefaultTextConfig(
+  text = 'StudioForge Title',
+  template: TextOverlayConfig['template'] = 'plain',
+): TextOverlayConfig {
+  if (template === 'lower-third') {
+    return {
+      text,
+      fontFamily: 'Segoe UI',
+      fontSize: 34,
+      fontWeight: 'bold',
+      color: '#ffffff',
+      backgroundColor: '#1d4ed8',
+      backgroundOpacity: 0.85,
+      outlineColor: '#000000',
+      outlineWidth: 0,
+      shadow: true,
+      align: 'left',
+      animation: 'slide-up',
+      template,
+    };
+  }
+  if (template === 'opening-title') {
+    return {
+      text,
+      fontFamily: 'Segoe UI',
+      fontSize: 64,
+      fontWeight: 'bold',
+      color: '#ffffff',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0,
+      outlineColor: '#000000',
+      outlineWidth: 2,
+      shadow: true,
+      align: 'center',
+      animation: 'zoom',
+      template,
+    };
+  }
+  if (template === 'ending-title') {
+    return {
+      text,
+      fontFamily: 'Segoe UI',
+      fontSize: 42,
+      fontWeight: 'normal',
+      color: '#e6e9ef',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0,
+      outlineColor: '#000000',
+      outlineWidth: 1,
+      shadow: true,
+      align: 'center',
+      animation: 'fade',
+      template,
+    };
+  }
+  return {
+    text,
+    fontFamily: 'Segoe UI',
+    fontSize: 48,
+    fontWeight: 'bold',
+    color: '#ffffff',
+    backgroundColor: '#000000',
+    backgroundOpacity: 0.45,
+    outlineColor: '#000000',
+    outlineWidth: 2,
+    shadow: true,
+    align: 'center',
+    animation: 'none',
+    template,
+  };
+}
+
 export function createDefaultProject(name = 'Untitled Sequence'): ProjectDocument {
   const now = new Date().toISOString();
   return {
@@ -198,6 +296,7 @@ export function createDefaultProject(name = 'Untitled Sequence'): ProjectDocumen
       proxyProfile: '540p',
       hardwareAcceleration: true,
       encodingThreads: 0,
+      masterVolumeDb: 0,
     },
     assets: [],
     tracks: [

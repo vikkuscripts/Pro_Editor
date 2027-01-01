@@ -11,6 +11,10 @@ import {
   saveProjectToFile,
   validateProjectDocument,
 } from '../services/projects/projectService';
+import {
+  collectProjectAssetsToFolder,
+  recoveryService,
+} from '../services/projects/recoveryService';
 import { assertTrustedSender, sanitizeFileName } from './validators';
 
 export function registerProjectHandlers(
@@ -47,6 +51,7 @@ export function registerProjectHandlers(
 
     try {
       const saved = await saveProjectToFile(project, targetPath);
+      await recoveryService.discardRecovery();
       return {
         canceled: false,
         filePath: saved.filePath,
@@ -107,5 +112,57 @@ export function registerProjectHandlers(
   ipcMain.handle(IPC_CHANNELS.PROJECT_GET_RECENT, (event) => {
     assertTrustedSender(event, devServerUrl);
     return mediaRepository.listRecentProjects(10);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROJECT_AUTOSAVE, async (event, rawProject: unknown) => {
+    assertTrustedSender(event, devServerUrl);
+    const project = validateProjectDocument(rawProject);
+    return recoveryService.writeAutosave(project);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROJECT_CHECK_RECOVERY, async (event) => {
+    assertTrustedSender(event, devServerUrl);
+    return recoveryService.checkRecovery();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROJECT_DISCARD_RECOVERY, async (event) => {
+    assertTrustedSender(event, devServerUrl);
+    await recoveryService.discardRecovery();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PROJECT_COLLECT_ASSETS, async (event, rawProject: unknown) => {
+    assertTrustedSender(event, devServerUrl);
+    const project = validateProjectDocument(rawProject);
+    const win = getWindow();
+    const dialogConfig = {
+      title: 'Select Portable Project Folder',
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    };
+    const pick = win
+      ? await dialog.showOpenDialog(win, dialogConfig)
+      : await dialog.showOpenDialog(dialogConfig);
+
+    if (pick.canceled || pick.filePaths.length === 0) {
+      return {
+        canceled: true,
+        targetFolder: null,
+        copiedCount: 0,
+        projectFilePath: null,
+        project: null,
+      };
+    }
+
+    try {
+      return await collectProjectAssetsToFolder(project, pick.filePaths[0]);
+    } catch (error) {
+      return {
+        canceled: false,
+        targetFolder: pick.filePaths[0],
+        copiedCount: 0,
+        projectFilePath: null,
+        project: null,
+        error: error instanceof Error ? error.message : 'Failed to collect project assets.',
+      };
+    }
   });
 }

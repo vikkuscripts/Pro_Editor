@@ -22,6 +22,7 @@ const ALLOWED_SAVE_EXTENSIONS = new Set<string>([
   'mp3',
   'wav',
   'aac',
+  'srt',
 ]);
 
 export function isAllowedSenderUrl(urlString: string, devServerUrl?: string): boolean {

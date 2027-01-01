@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import { InspectorPanel } from '@/components/inspector/InspectorPanel';
 import { MediaLibraryPanel } from '@/components/media-library/MediaLibraryPanel';
+import { ExportModal } from '@/components/modals/ExportModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { PreviewMonitorPanel } from '@/components/preview/PreviewMonitorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { TopToolbar } from '@/components/toolbar/TopToolbar';
+import { Button } from '@/components/ui/Button';
 import { SplitResizer } from '@/components/ui/SplitResizer';
 import { useSystemHealth } from '@/hooks/useSystemHealth';
 import { useProjectStore } from '@/stores/useProjectStore';
@@ -31,6 +33,10 @@ export function App() {
   const dismissNotice = useWorkspaceStore((s) => s.dismissNotice);
   const setActiveTool = useWorkspaceStore((s) => s.setActiveTool);
   const toggleSnap = useWorkspaceStore((s) => s.toggleSnap);
+  const setExportModalOpen = useWorkspaceStore((s) => s.setExportModalOpen);
+
+  const recoveryPrompt = useSystemStore((s) => s.recoveryPrompt);
+  const setRecoveryPrompt = useSystemStore((s) => s.setRecoveryPrompt);
 
   useEffect(() => {
     if (!notice) return;
@@ -87,6 +93,12 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         void promptImportMedia('all');
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        setExportModalOpen(true);
         return;
       }
 
@@ -155,11 +167,46 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setActiveTool, toggleSnap]);
+  }, [setActiveTool, setExportModalOpen, toggleSnap]);
 
   return (
     <div className="h-screen w-screen bg-studio-bg text-studio-text flex flex-col overflow-hidden">
       <TopToolbar />
+
+      {recoveryPrompt?.hasRecovery && recoveryPrompt.project && (
+        <div className="px-3 py-1.5 text-xs border-b border-amber-700/60 bg-amber-950/60 text-amber-100 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 truncate">
+            <RotateCcw className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">
+              Found an unsaved autosave session for{' '}
+              <strong>{recoveryPrompt.project.name}</strong>. Restore it?
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="xs"
+              variant="primary"
+              onClick={() => {
+                useProjectStore.getState().setLoadedProject(recoveryPrompt.project!);
+                setRecoveryPrompt(null);
+              }}
+            >
+              Restore Session
+            </Button>
+            <Button
+              size="xs"
+              variant="subtle"
+              onClick={() => {
+                const api = getStudioForgeAPI();
+                if (api) void api.project.discardRecovery();
+                setRecoveryPrompt(null);
+              }}
+            >
+              Discard
+            </Button>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div
@@ -169,7 +216,9 @@ export function App() {
               ? 'bg-red-950/70 text-red-200'
               : notice.tone === 'warning'
                 ? 'bg-amber-950/70 text-amber-200'
-                : 'bg-blue-950/50 text-blue-200'
+                : notice.tone === 'success'
+                  ? 'bg-emerald-950/60 text-emerald-200'
+                  : 'bg-blue-950/50 text-blue-200'
           }`}
         >
           <span className="truncate">{notice.message}</span>
@@ -222,6 +271,7 @@ export function App() {
       </div>
 
       <SettingsModal />
+      <ExportModal />
     </div>
   );
 }

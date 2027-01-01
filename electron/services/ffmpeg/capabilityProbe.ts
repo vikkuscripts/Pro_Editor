@@ -14,6 +14,7 @@ export function runProcess(
   executable: string,
   args: string[],
   timeoutMs = 5000,
+  signal?: AbortSignal,
 ): Promise<SpawnResult> {
   return new Promise((resolve) => {
     let stdout = '';
@@ -21,10 +22,20 @@ export function runProcess(
     let timedOut = false;
     let settled = false;
 
+    if (signal?.aborted) {
+      resolve({ exitCode: null, stdout, stderr, timedOut: false, error: 'Aborted' });
+      return;
+    }
+
     const child = spawn(executable, args, {
       shell: false,
       windowsHide: true,
     });
+
+    const onAbort = () => {
+      child.kill('SIGKILL');
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -43,6 +54,7 @@ export function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve({ exitCode: null, stdout, stderr, timedOut, error: err.message });
     });
 
@@ -50,6 +62,7 @@ export function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve({ exitCode: code, stdout, stderr, timedOut });
     });
   });

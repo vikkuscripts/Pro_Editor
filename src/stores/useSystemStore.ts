@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import type {
+  CacheInfo,
+  ExportProgressEvent,
   JobQueueSnapshot,
   MediaCapabilities,
+  ProxyStatusEvent,
+  RecoveryCheckResult,
   SystemMetrics,
   WindowState,
 } from '@shared/ipc';
@@ -13,11 +17,22 @@ interface SystemStoreState {
   capabilities: MediaCapabilities | null;
   metrics: SystemMetrics | null;
   jobs: JobQueueSnapshot | null;
+  cacheInfo: CacheInfo | null;
   loadingCapabilities: boolean;
+  proxyProgress: Record<string, ProxyStatusEvent>;
+  exportProgress: ExportProgressEvent | null;
+  recoveryPrompt: RecoveryCheckResult | null;
+  audioLevels: { left: number; right: number };
 
   bootstrap: () => Promise<() => void>;
   refreshCapabilities: () => Promise<void>;
   refreshMetrics: () => Promise<void>;
+  refreshCacheInfo: () => Promise<void>;
+  clearCache: () => Promise<void>;
+  setProxyEvent: (ev: ProxyStatusEvent) => void;
+  setExportEvent: (ev: ExportProgressEvent | null) => void;
+  setRecoveryPrompt: (rec: RecoveryCheckResult | null) => void;
+  setAudioLevels: (left: number, right: number) => void;
 }
 
 export const useSystemStore = create<SystemStoreState>((set) => ({
@@ -26,7 +41,12 @@ export const useSystemStore = create<SystemStoreState>((set) => ({
   capabilities: null,
   metrics: null,
   jobs: null,
+  cacheInfo: null,
   loadingCapabilities: false,
+  proxyProgress: {},
+  exportProgress: null,
+  recoveryPrompt: null,
+  audioLevels: { left: 0, right: 0 },
 
   bootstrap: async () => {
     const api = getStudioForgeAPI();
@@ -37,28 +57,34 @@ export const useSystemStore = create<SystemStoreState>((set) => ({
 
     set({ loadingCapabilities: true });
     try {
-      const [winState, capabilities, metrics, jobs] = await Promise.all([
+      const [winState, capabilities, metrics, jobs, cacheInfo, recovery] = await Promise.all([
         api.window.getState(),
         api.system.getCapabilities(),
         api.system.getMetrics(),
         api.system.getJobs(),
+        api.system.getCacheInfo(),
+        api.project.checkRecovery(),
       ]);
       set({
         windowState: winState,
         capabilities,
         metrics,
         jobs,
+        cacheInfo,
+        recoveryPrompt: recovery.hasRecovery ? recovery : null,
         loadingCapabilities: false,
       });
     } catch {
       set({ loadingCapabilities: false });
     }
 
-    const unsubscribe = api.window.onStateChanged((windowState) => {
-      set({ windowState });
-    });
+    const unsubWin = api.window.onStateChanged((windowState) => set({ windowState }));
+    const unsubExport = api.export.onProgress((ev) => set({ exportProgress: ev }));
 
-    return unsubscribe;
+    return () => {
+      unsubWin();
+      unsubExport();
+    };
   },
 
   refreshCapabilities: async () => {
@@ -83,7 +109,34 @@ export const useSystemStore = create<SystemStoreState>((set) => ({
       ]);
       set({ metrics, jobs });
     } catch {
-      // Non-fatal telemetry failure
+      // Non-fatal
     }
   },
+
+  refreshCacheInfo: async () => {
+    const api = getStudioForgeAPI();
+    if (!api) return;
+    try {
+      const cacheInfo = await api.system.getCacheInfo();
+      set({ cacheInfo });
+    } catch {
+      // Non-fatal
+    }
+  },
+
+  clearCache: async () => {
+    const api = getStudioForgeAPI();
+    if (!api) return;
+    const cacheInfo = await api.system.clearCache();
+    set({ cacheInfo });
+  },
+
+  setProxyEvent: (ev) =>
+    set((s) => ({
+      proxyProgress: { ...s.proxyProgress, [ev.assetId]: ev },
+    })),
+
+  setExportEvent: (exportProgress) => set({ exportProgress }),
+  setRecoveryPrompt: (recoveryPrompt) => set({ recoveryPrompt }),
+  setAudioLevels: (left, right) => set({ audioLevels: { left, right } }),
 }));

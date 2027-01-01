@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   Bookmark,
+  Camera,
   Copy,
   Eye,
   EyeOff,
@@ -15,10 +16,12 @@ import {
   Link2Off,
   Lock,
   Magnet,
+  Merge,
   MousePointer2,
   Plus,
   Scissors,
   Trash2,
+  Type,
   Unlock,
   Volume2,
   ZoomIn,
@@ -28,6 +31,7 @@ import { toMediaProtocolUrl } from '@shared/mediaUrl';
 import type { TimelineClip, Track } from '@shared/project';
 import { Button } from '@/components/ui/Button';
 import { MasterMeter } from '@/components/audio-mixer/MasterMeter';
+import { TimelineWaveformCanvas } from '@/components/audio-mixer/WaveformStrip';
 import {
   computeSnapPoints,
   isClipCompatibleWithTrack,
@@ -71,6 +75,7 @@ const CLIP_STYLE_BY_TYPE: Record<TimelineClip['type'], string> = {
 
 export function TimelinePanel() {
   const project = useProjectStore((s) => s.project);
+  const waveforms = useProjectStore((s) => s.waveforms);
   const playheadFrame = useProjectStore((s) => s.playheadFrame);
   const timelineDurationFrames = useProjectStore((s) => s.timelineDurationFrames);
   const selectedTrackId = useProjectStore((s) => s.selectedTrackId);
@@ -87,6 +92,7 @@ export function TimelinePanel() {
   const toggleTrackLock = useProjectStore((s) => s.toggleTrackLock);
   const toggleTrackVisibility = useProjectStore((s) => s.toggleTrackVisibility);
   const addAssetToTimeline = useProjectStore((s) => s.addAssetToTimeline);
+  const addTextClip = useProjectStore((s) => s.addTextClip);
   const moveClip = useProjectStore((s) => s.moveClip);
   const trimClipLeft = useProjectStore((s) => s.trimClipLeft);
   const trimClipRight = useProjectStore((s) => s.trimClipRight);
@@ -95,6 +101,8 @@ export function TimelinePanel() {
   const deleteSelectedClips = useProjectStore((s) => s.deleteSelectedClips);
   const duplicateSelectedClips = useProjectStore((s) => s.duplicateSelectedClips);
   const detachOrUnlinkClips = useProjectStore((s) => s.detachOrUnlinkClips);
+  const createFreezeFrameAtPlayhead = useProjectStore((s) => s.createFreezeFrameAtPlayhead);
+  const joinSelectedClips = useProjectStore((s) => s.joinSelectedClips);
   const addMarker = useProjectStore((s) => s.addMarker);
   const removeMarker = useProjectStore((s) => s.removeMarker);
 
@@ -385,7 +393,6 @@ export function TimelinePanel() {
       return;
     }
 
-    // Direct drag from Windows Explorer onto timeline track
     const api = getStudioForgeAPI();
     const files = Array.from(e.dataTransfer.files ?? []);
     if (api && files.length > 0) {
@@ -402,6 +409,14 @@ export function TimelinePanel() {
             const added = useProjectStore.getState().addAssetToTimeline(asset.id, track.id, cursor);
             if (added) {
               cursor = added.startFrame + added.durationFrames;
+            }
+            if (asset.type === 'audio' || (asset.type === 'video' && (asset.audioChannels ?? 0) > 0)) {
+              void api.media
+                .getWaveform(asset.id, asset.filePath)
+                .then((wf) => {
+                  if (wf.peaks.length > 0) useProjectStore.getState().setWaveform(asset.id, wf);
+                })
+                .catch(() => {});
             }
           }
         } else if (res.errors.length > 0) {
@@ -447,7 +462,7 @@ export function TimelinePanel() {
     });
   };
 
-  const videoTrackCount = project.tracks.filter((t) => t.type !== 'audio').length;
+  const videoTrackCount = project.tracks.filter((t) => t.type === 'video' || t.type === 'adjustment').length;
   const audioTrackCount = project.tracks.filter((t) => t.type === 'audio').length;
   const playheadX = frameToPixel(playheadFrame, ppf);
   const hasSelection = selectedClipIds.length > 0;
@@ -506,6 +521,33 @@ export function TimelinePanel() {
           <Button
             size="icon"
             variant="ghost"
+            disabled={selectedClipIds.length < 2}
+            onClick={() => {
+              if (!joinSelectedClips()) {
+                showNotice('info', 'Select 2+ clips from the same source on one track to join.');
+              }
+            }}
+            title="Join / Merge Selected Clips"
+          >
+            <Merge className="w-3.5 h-3.5" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => {
+              if (!createFreezeFrameAtPlayhead()) {
+                showNotice('info', 'Position playhead over a video clip to create a freeze frame.');
+              }
+            }}
+            title="Create Freeze Frame at Playhead"
+          >
+            <Camera className="w-3.5 h-3.5" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
             disabled={!hasSelection}
             onClick={() => detachOrUnlinkClips(selectedClipIds)}
             title="Unlink Audio / Video Group"
@@ -545,6 +587,16 @@ export function TimelinePanel() {
           </Button>
 
           <div className="h-4 w-px bg-studio-border mx-1" />
+
+          <Button
+            size="xs"
+            variant="subtle"
+            onClick={() => addTextClip('plain', 'New Title')}
+            title="Add Text / Title Overlay at Playhead"
+          >
+            <Type className="w-3 h-3 text-amber-400" />
+            <span>Title</span>
+          </Button>
 
           <Button
             size="xs"
@@ -643,8 +695,9 @@ export function TimelinePanel() {
               className="shrink-0 border-r border-studio-border bg-[#16181d] divide-y divide-studio-border"
             >
               {project.tracks.map((track) => {
-                const isVideo = track.type !== 'audio';
-                const canDelete = isVideo ? videoTrackCount > 1 : audioTrackCount > 1;
+                const isAudio = track.type === 'audio';
+                const isText = track.type === 'text';
+                const canDelete = isAudio ? audioTrackCount > 1 : isText ? true : videoTrackCount > 1;
                 const isSelected = selectedTrackId === track.id;
 
                 return (
@@ -654,15 +707,21 @@ export function TimelinePanel() {
                     onClick={() => selectTrack(track.id)}
                     className={cn(
                       'px-2 flex items-center justify-between gap-1.5 cursor-pointer border-l-2 transition-colors',
-                      isVideo ? 'border-l-blue-500' : 'border-l-emerald-500',
+                      isAudio
+                        ? 'border-l-emerald-500'
+                        : isText
+                          ? 'border-l-amber-500'
+                          : 'border-l-blue-500',
                       isSelected ? 'bg-studio-elevated' : 'hover:bg-studio-elevated/50',
                     )}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      {isVideo ? (
-                        <Film className="w-3 h-3 text-blue-400 shrink-0" />
-                      ) : (
+                      {isAudio ? (
                         <Volume2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                      ) : isText ? (
+                        <Type className="w-3 h-3 text-amber-400 shrink-0" />
+                      ) : (
+                        <Film className="w-3 h-3 text-blue-400 shrink-0" />
                       )}
 
                       {editingTrackId === track.id ? (
@@ -700,7 +759,7 @@ export function TimelinePanel() {
                     </div>
 
                     <div className="flex items-center gap-0.5 shrink-0">
-                      {isVideo && (
+                      {!isAudio && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -863,9 +922,17 @@ export function TimelinePanel() {
                         const isSelected = selectedClipIds.includes(clip.id);
                         const asset = assetMap.get(clip.assetId);
                         const thumbUrl =
-                          asset?.thumbnailPath && clip.type !== 'audio'
+                          asset?.thumbnailPath && clip.type !== 'audio' && clip.type !== 'text'
                             ? toMediaProtocolUrl(asset.thumbnailPath)
                             : null;
+                        const wf = clip.type === 'audio' ? waveforms[clip.assetId] : undefined;
+                        const totalAssetFrames = asset ? Math.max(1, asset.durationFrames) : clip.durationFrames;
+                        const startRatio = Math.max(0, Math.min(0.99, clip.sourceInFrame / totalAssetFrames));
+                        const endRatio = Math.max(
+                          startRatio + 0.01,
+                          Math.min(1, clip.sourceOutFrame / totalAssetFrames),
+                        );
+                        const hasKeyframes = clip.keyframes.some((k) => k.points.length > 0);
 
                         return (
                           <div
@@ -886,37 +953,67 @@ export function TimelinePanel() {
                             <div
                               onPointerDown={(e) => startClipDrag(e, 'trim-left', clip, track)}
                               title="Drag to trim clip start"
-                              className="w-1.5 shrink-0 cursor-ew-resize bg-black/25 hover:bg-blue-400/80 transition-colors"
+                              className="w-1.5 shrink-0 cursor-ew-resize bg-black/25 hover:bg-blue-400/80 transition-colors z-10"
                             />
 
                             {/* Clip body */}
                             <div className="flex-1 min-w-0 flex items-center gap-1.5 px-1.5 overflow-hidden relative">
+                              {wf && wf.peaks.length > 0 && (
+                                <div className="absolute inset-x-0 bottom-0 pointer-events-none">
+                                  <TimelineWaveformCanvas
+                                    peaks={wf.peaks}
+                                    widthPx={widthPx}
+                                    heightPx={30}
+                                    startRatio={startRatio}
+                                    endRatio={endRatio}
+                                  />
+                                </div>
+                              )}
+
                               {thumbUrl && widthPx > 46 && (
                                 <img
                                   src={thumbUrl}
                                   alt=""
                                   draggable={false}
-                                  className="h-8 w-11 object-cover rounded-sm shrink-0 border border-black/30 pointer-events-none"
+                                  className="h-8 w-11 object-cover rounded-sm shrink-0 border border-black/30 pointer-events-none relative z-10"
                                 />
                               )}
-                              <div className="min-w-0 flex-1">
-                                <div className="text-[11px] font-medium truncate leading-tight">
-                                  {clip.name}
+
+                              <div className="min-w-0 flex-1 relative z-10">
+                                <div className="text-[11px] font-medium truncate leading-tight drop-shadow-sm">
+                                  {clip.textConfig ? clip.textConfig.text : clip.name}
                                 </div>
                                 {widthPx > 65 && (
                                   <div className="text-[9px] font-mono opacity-80 truncate">
                                     {(displayDuration / Math.max(1, project.settings.fps)).toFixed(1)}s
                                     {clip.speed !== 1 ? ` · ${clip.speed}×` : ''}
+                                    {clip.effects.filter((f) => f.enabled).length > 0
+                                      ? ` · fx(${clip.effects.filter((f) => f.enabled).length})`
+                                      : ''}
+                                    {hasKeyframes ? ' · ◆' : ''}
                                   </div>
                                 )}
                               </div>
                             </div>
 
+                            {clip.transitionIn && (
+                              <div
+                                title={`In: ${clip.transitionIn.type}`}
+                                className="absolute left-1.5 top-0 w-2 h-2 bg-sky-300/90 rounded-br pointer-events-none"
+                              />
+                            )}
+                            {clip.transitionOut && (
+                              <div
+                                title={`Out: ${clip.transitionOut.type}`}
+                                className="absolute right-1.5 top-0 w-2 h-2 bg-sky-300/90 rounded-bl pointer-events-none"
+                              />
+                            )}
+
                             {/* Right trim handle */}
                             <div
                               onPointerDown={(e) => startClipDrag(e, 'trim-right', clip, track)}
                               title="Drag to trim clip end"
-                              className="w-1.5 shrink-0 cursor-ew-resize bg-black/25 hover:bg-blue-400/80 transition-colors"
+                              className="w-1.5 shrink-0 cursor-ew-resize bg-black/25 hover:bg-blue-400/80 transition-colors z-10"
                             />
                           </div>
                         );

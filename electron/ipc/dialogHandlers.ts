@@ -180,4 +180,88 @@ export function registerDialogHandlers(
       filePath: result.canceled ? null : result.filePath ?? null,
     };
   });
+
+  ipcMain.handle(IPC_CHANNELS.DIALOG_OPEN_LUT, async (event) => {
+    assertTrustedSender(event, devServerUrl);
+    const win = getWindow();
+    const dialogConfig = {
+      title: 'Select 3D Color LUT (.cube / .3dl)',
+      filters: [{ name: 'Color LUT', extensions: ['cube', '3dl'] }],
+      properties: ['openFile' as const],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogConfig)
+      : await dialog.showOpenDialog(dialogConfig);
+
+    return {
+      canceled: result.canceled,
+      filePaths: result.canceled ? [] : result.filePaths,
+      rejectedCount: 0,
+    };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.DIALOG_OPEN_SRT, async (event) => {
+    assertTrustedSender(event, devServerUrl);
+    const win = getWindow();
+    const dialogConfig = {
+      title: 'Import SRT Subtitles',
+      filters: [{ name: 'SubRip Subtitles', extensions: ['srt'] }],
+      properties: ['openFile' as const],
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogConfig)
+      : await dialog.showOpenDialog(dialogConfig);
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true, content: null, filePath: null };
+    }
+    try {
+      const content = await fs.readFile(result.filePaths[0], 'utf8');
+      return { canceled: false, content, filePath: result.filePaths[0] };
+    } catch (error) {
+      return {
+        canceled: false,
+        content: null,
+        filePath: result.filePaths[0],
+        error: error instanceof Error ? error.message : 'Unable to read SRT file.',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.DIALOG_SAVE_SRT,
+    async (event, rawContent: unknown, rawDefaultName?: unknown) => {
+      assertTrustedSender(event, devServerUrl);
+      if (typeof rawContent !== 'string') {
+        throw new Error('Expected string content for SRT export.');
+      }
+      const { defaultName } = validateSaveDialogRequest(
+        { defaultName: rawDefaultName, extension: 'srt' },
+        'srt',
+      );
+      const win = getWindow();
+      const dialogConfig = {
+        title: 'Export SRT Subtitles',
+        defaultPath: `${defaultName}.srt`,
+        filters: [{ name: 'SubRip Subtitles', extensions: ['srt'] }],
+      };
+      const result = win
+        ? await dialog.showSaveDialog(win, dialogConfig)
+        : await dialog.showSaveDialog(dialogConfig);
+
+      if (result.canceled || !result.filePath) {
+        return { canceled: true, filePath: null };
+      }
+      try {
+        await fs.writeFile(result.filePath, rawContent, 'utf8');
+        return { canceled: false, filePath: result.filePath };
+      } catch (error) {
+        return {
+          canceled: false,
+          filePath: null,
+          error: error instanceof Error ? error.message : 'Unable to save SRT file.',
+        };
+      }
+    },
+  );
 }

@@ -6,13 +6,17 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import { MEDIA_PROTOCOL_SCHEME } from '@shared/mediaUrl';
 import { mediaRepository } from './database/mediaRepository';
 import { registerDialogHandlers } from './ipc/dialogHandlers';
+import { registerExportHandlers } from './ipc/exportHandlers';
 import { registerMediaHandlers } from './ipc/mediaHandlers';
 import { registerProjectHandlers } from './ipc/projectHandlers';
 import { registerSystemHandlers } from './ipc/systemHandlers';
 import { buildWindowState, registerWindowHandlers } from './ipc/windowHandlers';
 import { isAllowedSenderUrl } from './ipc/validators';
+import { waveformService } from './services/audio/waveformService';
 import { probeMediaCapabilities } from './services/ffmpeg/capabilityProbe';
 import { mediaRegistry } from './services/media/mediaRegistry';
+import { recoveryService } from './services/projects/recoveryService';
+import { proxyService } from './services/proxies/proxyService';
 import { jobScheduler } from './services/system/jobScheduler';
 import { thumbnailService } from './services/thumbnails/thumbnailService';
 
@@ -200,17 +204,22 @@ if (!singleInstanceLock) {
 
   app.whenReady()
     .then(async () => {
-      const cacheDir = path.join(app.getPath('userData'), 'cache');
+      const userDataDir = app.getPath('userData');
+      const cacheDir = path.join(userDataDir, 'cache');
       thumbnailService.configure(cacheDir);
+      proxyService.configure(cacheDir);
+      waveformService.configure(cacheDir);
+      recoveryService.configure(userDataDir);
       mediaRegistry.registerCacheDir(cacheDir);
-      await mediaRepository.init(app.getPath('userData'), __dirname);
+      await mediaRepository.init(userDataDir, __dirname);
 
       registerMediaProtocol();
       registerWindowHandlers(() => mainWindow, devServerUrl);
       registerDialogHandlers(() => mainWindow, devServerUrl);
-      registerSystemHandlers(devServerUrl);
+      registerSystemHandlers(cacheDir, devServerUrl);
       registerMediaHandlers(() => mainWindow, devServerUrl);
       registerProjectHandlers(() => mainWindow, devServerUrl);
+      registerExportHandlers(() => mainWindow, devServerUrl);
 
       void probeMediaCapabilities(false);
       createMainWindow();

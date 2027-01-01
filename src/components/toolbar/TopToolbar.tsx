@@ -17,9 +17,11 @@ import { useProjectStore } from '@/stores/useProjectStore';
 import { useSystemStore } from '@/stores/useSystemStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import {
-  promptExportTarget,
+  promptCollectProjectAssets,
+  promptExportSrt,
   promptImportFolder,
   promptImportMedia,
+  promptImportSrt,
   promptOpenProject,
   promptSaveProject,
 } from '@/utils/dialogActions';
@@ -43,6 +45,9 @@ export function TopToolbar() {
   const undo = useProjectStore((s) => s.undo);
   const redo = useProjectStore((s) => s.redo);
   const addTrack = useProjectStore((s) => s.addTrack);
+  const addTextClip = useProjectStore((s) => s.addTextClip);
+  const createFreezeFrameAtPlayhead = useProjectStore((s) => s.createFreezeFrameAtPlayhead);
+  const joinSelectedClips = useProjectStore((s) => s.joinSelectedClips);
   const addMarker = useProjectStore((s) => s.addMarker);
   const splitAtPlayhead = useProjectStore((s) => s.splitAtPlayhead);
   const copySelectedClips = useProjectStore((s) => s.copySelectedClips);
@@ -61,6 +66,7 @@ export function TopToolbar() {
   const toggleSnap = useWorkspaceStore((s) => s.toggleSnap);
   const setInspectorTab = useWorkspaceStore((s) => s.setInspectorTab);
   const setSettingsModalOpen = useWorkspaceStore((s) => s.setSettingsModalOpen);
+  const setExportModalOpen = useWorkspaceStore((s) => s.setExportModalOpen);
 
   const isElectron = useSystemStore((s) => s.isElectron);
   const windowState = useSystemStore((s) => s.windowState);
@@ -97,6 +103,9 @@ export function TopToolbar() {
       { label: '', divider: true },
       { label: 'Import Media...', shortcut: 'Ctrl+I', action: () => void promptImportMedia('all') },
       { label: 'Import Folder...', action: () => void promptImportFolder() },
+      { label: 'Import Subtitles (.srt)...', action: () => void promptImportSrt() },
+      { label: 'Export Subtitles (.srt)...', action: () => void promptExportSrt() },
+      { label: 'Collect Project Assets...', action: () => void promptCollectProjectAssets() },
       ...(recentProjects.length > 0
         ? [
             { label: '', divider: true },
@@ -169,18 +178,25 @@ export function TopToolbar() {
     ],
     Timeline: [
       { label: 'Split at Playhead', shortcut: 'Ctrl+K', action: () => splitAtPlayhead() },
+      { label: 'Add Plain Title', action: () => addTextClip('plain', 'StudioForge Title') },
+      { label: 'Add Lower Third', action: () => addTextClip('lower-third', 'Speaker Name') },
+      { label: 'Create Freeze Frame', action: () => createFreezeFrameAtPlayhead() },
+      { label: 'Join Selected Clips', action: () => joinSelectedClips() },
+      { label: '', divider: true },
       { label: 'Add Video Track', action: () => addTrack('video') },
       { label: 'Add Audio Track', action: () => addTrack('audio') },
+      { label: 'Add Text Track', action: () => addTrack('text') },
       { label: 'Add Marker at Playhead', shortcut: 'M', action: () => addMarker() },
       { label: 'Toggle Snapping', shortcut: 'S', action: () => toggleSnap() },
     ],
     Effects: [
       { label: 'Open Effects Inspector', action: () => setInspectorTab('effects') },
       { label: 'Open Audio Inspector', action: () => setInspectorTab('audio') },
+      { label: 'Open Audio Mixer', action: () => setInspectorTab('mixer') },
       { label: 'Open Keyframes Inspector', action: () => setInspectorTab('keyframes') },
     ],
     Export: [
-      { label: 'Select Export Output File...', action: () => void promptExportTarget() },
+      { label: 'Export Video / Audio...', shortcut: 'Ctrl+E', action: () => setExportModalOpen(true) },
     ],
   };
 
@@ -345,7 +361,7 @@ export function TopToolbar() {
           <Settings className="w-3.5 h-3.5" />
         </Button>
 
-        <Button size="sm" variant="primary" onClick={() => void promptExportTarget()}>
+        <Button size="sm" variant="primary" onClick={() => setExportModalOpen(true)}>
           <Download className="w-3.5 h-3.5" />
           <span>Export</span>
         </Button>

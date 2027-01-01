@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
+  Cpu,
   FileAudio,
   FileImage,
   FileVideo,
@@ -16,8 +17,10 @@ import { toMediaProtocolUrl } from '@shared/mediaUrl';
 import type { MediaAsset } from '@shared/project';
 import { Button } from '@/components/ui/Button';
 import { useProjectStore } from '@/stores/useProjectStore';
+import { useSystemStore } from '@/stores/useSystemStore';
 import { useWorkspaceStore, type MediaCategoryFilter } from '@/stores/useWorkspaceStore';
 import {
+  generateProxyForAsset,
   importMediaFromPaths,
   promptImportFolder,
   promptImportMedia,
@@ -63,6 +66,7 @@ export function MediaLibraryPanel() {
   const selectAsset = useProjectStore((s) => s.selectAsset);
   const removeAsset = useProjectStore((s) => s.removeAsset);
   const addAssetToTimeline = useProjectStore((s) => s.addAssetToTimeline);
+  const proxyProgress = useSystemStore((s) => s.proxyProgress);
 
   const [isDragHover, setIsDragHover] = useState(false);
 
@@ -249,6 +253,15 @@ export function MediaLibraryPanel() {
                     : FileImage;
               const isSelected = selectedAsset?.id === asset.id;
               const thumbSrc = asset.thumbnailPath ? toMediaProtocolUrl(asset.thumbnailPath) : null;
+              const proxyEv = proxyProgress[asset.id];
+              const proxyLabel =
+                asset.proxyStatus === 'ready'
+                  ? 'PROXY'
+                  : asset.proxyStatus === 'generating'
+                    ? `${proxyEv?.progress ?? 0}%`
+                    : asset.proxyStatus === 'queued'
+                      ? 'QUEUE'
+                      : null;
 
               if (mediaViewMode === 'list') {
                 return (
@@ -282,6 +295,7 @@ export function MediaLibraryPanel() {
                       <div className="text-2xs text-studio-subtle font-mono">
                         {formatDurationShort(asset.durationSeconds)}
                         {asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ''}
+                        {proxyLabel ? ` · ${proxyLabel}` : ''}
                       </div>
                     </div>
                     {asset.missing ? (
@@ -359,9 +373,16 @@ export function MediaLibraryPanel() {
                       {formatDurationShort(asset.durationSeconds)}
                     </span>
 
-                    <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/70 text-[9px] font-mono uppercase text-studio-muted">
-                      {asset.type}
-                    </span>
+                    <div className="absolute top-1 left-1 flex items-center gap-1">
+                      <span className="px-1 py-0.5 rounded bg-black/70 text-[9px] font-mono uppercase text-studio-muted">
+                        {asset.type}
+                      </span>
+                      {proxyLabel && (
+                        <span className="px-1 py-0.5 rounded bg-blue-600/80 text-[9px] font-mono text-white">
+                          {proxyLabel}
+                        </span>
+                      )}
+                    </div>
 
                     {asset.missing ? (
                       <button
@@ -377,6 +398,19 @@ export function MediaLibraryPanel() {
                       </button>
                     ) : (
                       <div className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                        {asset.type === 'video' && asset.proxyStatus !== 'ready' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void generateProxyForAsset(asset);
+                            }}
+                            title="Generate 540p Proxy for smooth editing"
+                            className="w-5 h-5 rounded bg-black/80 text-studio-muted hover:text-blue-300 flex items-center justify-center"
+                          >
+                            <Cpu className="w-3 h-3" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {

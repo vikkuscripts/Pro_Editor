@@ -1,15 +1,27 @@
 import { create } from 'zustand';
 import {
+  createDefaultCrop,
   createDefaultProject,
+  createDefaultTextConfig,
+  createDefaultTransform,
+  type ClipTransition,
+  type KeyframeEasing,
   type MediaAsset,
   type ProjectDocument,
   type ProjectSettings,
+  type TextOverlayConfig,
   type TimelineClip,
   type TimelineMarker,
   type Track,
   type TrackType,
 } from '@shared/project';
-import type { RecentProjectEntry } from '@shared/ipc';
+import type { RecentProjectEntry, WaveformData } from '@shared/ipc';
+import { createEffectInstance } from '@/engine/effects/effectRegistry';
+import {
+  buildKenBurnsKeyframes,
+  removeKeyframePoint,
+  upsertKeyframePoint,
+} from '@/engine/keyframes/keyframeEngine';
 import {
   buildClipFromAsset,
   findCompatibleTrack,
@@ -23,11 +35,13 @@ import {
   trimClipRightEdge,
 } from '@/engine/timeline/clipOperations';
 import { CommandHistory, type HistoryCommand } from '@/engine/timeline/commandHistory';
+import { parseSrtToTextClips } from '@/features/subtitles/srtParser';
 import { clampFrame } from '@/utils/timecode';
 
 interface ProjectStoreState {
   project: ProjectDocument;
   recentProjects: RecentProjectEntry[];
+  waveforms: Record<string, WaveformData>;
   isDirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -45,14 +59,20 @@ interface ProjectStoreState {
   undo: () => string | null;
   redo: () => string | null;
 
-  // Media management (Milestone 2)
+  // Media management
   addAssets: (assets: MediaAsset[]) => void;
   updateAssetThumbnail: (assetId: string, thumbnailPath: string) => void;
+  updateAssetProxyStatus: (
+    assetId: string,
+    proxyStatus: MediaAsset['proxyStatus'],
+    proxyPath: string | null,
+  ) => void;
+  setWaveform: (assetId: string, data: WaveformData) => void;
   replaceAsset: (assetId: string, updated: MediaAsset) => void;
   removeAsset: (assetId: string) => void;
   selectAsset: (assetId: string | null) => void;
 
-  // Project persistence (Milestone 2)
+  // Project persistence
   setLoadedProject: (project: ProjectDocument) => void;
   markProjectSaved: (filePath: string, updatedAt: string) => void;
   setRecentProjects: (recent: RecentProjectEntry[]) => void;
@@ -68,9 +88,13 @@ interface ProjectStoreState {
   toggleTrackSolo: (trackId: string) => void;
   toggleTrackLock: (trackId: string) => void;
   toggleTrackVisibility: (trackId: string) => void;
+  setTrackVolumeDb: (trackId: string, volumeDb: number) => void;
+  setTrackPan: (trackId: string, pan: number) => void;
 
-  // Clip operations (Milestone 3)
+  // Clip operations
   addAssetToTimeline: (assetId: string, targetTrackId?: string, startFrame?: number) => TimelineClip | null;
+  addTextClip: (template?: TextOverlayConfig['template'], text?: string) => TimelineClip | null;
+  importSrtSubtitles: (srtContent: string) => number;
   selectClips: (clipIds: string[], append?: boolean) => void;
   moveClip: (clipId: string, targetTrackId: string, newStartFrame: number) => void;
   trimClipLeft: (clipId: string, targetStartFrame: number) => void;
@@ -82,7 +106,36 @@ interface ProjectStoreState {
   copySelectedClips: () => void;
   pasteClipsAtPlayhead: () => void;
   detachOrUnlinkClips: (clipIds: string[]) => void;
+  extractAudioFromClip: (clipId: string) => void;
+  createFreezeFrameAtPlayhead: () => boolean;
+  joinSelectedClips: () => boolean;
   updateClipProperties: (clipId: string, patch: Partial<TimelineClip>, label?: string) => void;
+
+  // Effects, Transitions, Keyframes
+  addEffectToClip: (clipId: string, definitionId: string) => void;
+  toggleClipEffect: (clipId: string, effectId: string) => void;
+  updateClipEffectParam: (
+    clipId: string,
+    effectId: string,
+    paramKey: string,
+    value: number | string | boolean,
+  ) => void;
+  moveClipEffect: (clipId: string, effectId: string, direction: -1 | 1) => void;
+  removeClipEffect: (clipId: string, effectId: string) => void;
+  setClipTransition: (
+    clipId: string,
+    edge: 'in' | 'out',
+    transition: ClipTransition | null,
+  ) => void;
+  upsertClipKeyframe: (
+    clipId: string,
+    property: string,
+    frame: number,
+    value: number,
+    easing?: KeyframeEasing,
+  ) => void;
+  removeClipKeyframe: (clipId: string, property: string, pointId: string) => void;
+  applyKenBurnsToClip: (clipId: string) => void;
 
   // Markers & Transport
   addMarker: (frame?: number, label?: string) => void;
@@ -116,6 +169,7 @@ function getNextTrackName(tracks: Track[], type: TrackType): string {
 export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   project: createDefaultProject('Untitled Sequence'),
   recentProjects: [],
+  waveforms: {},
   isDirty: false,
   canUndo: false,
   canRedo: false,
@@ -207,6 +261,23 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
           a.id === assetId ? { ...a, thumbnailPath } : a,
         ),
       },
+    }));
+  },
+
+  updateAssetProxyStatus: (assetId, proxyStatus, proxyPath) => {
+    set((state) => ({
+      project: {
+        ...state.project,
+        assets: state.project.assets.map((a) =>
+          a.id === assetId ? { ...a, proxyStatus, proxyPath } : a,
+        ),
+      },
+    }));
+  },
+
+  setWaveform: (assetId, data) => {
+    set((state) => ({
+      waveforms: { ...state.waveforms, [assetId]: data },
     }));
   },
 
@@ -416,6 +487,40 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     });
   },
 
+  setTrackVolumeDb: (trackId, volumeDb) => {
+    const track = get().project.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    const oldDb = track.volumeDb;
+    get().executeCommand({
+      label: `Set ${track.name} volume`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => (t.id === trackId ? { ...t, volumeDb } : t)),
+      }),
+      undo: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => (t.id === trackId ? { ...t, volumeDb: oldDb } : t)),
+      }),
+    });
+  },
+
+  setTrackPan: (trackId, pan) => {
+    const track = get().project.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    const oldPan = track.pan;
+    get().executeCommand({
+      label: `Set ${track.name} pan`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => (t.id === trackId ? { ...t, pan } : t)),
+      }),
+      undo: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => (t.id === trackId ? { ...t, pan: oldPan } : t)),
+      }),
+    });
+  },
+
   addAssetToTimeline: (assetId, targetTrackId, startFrame) => {
     const state = get();
     const asset = state.project.assets.find((a) => a.id === assetId);
@@ -490,9 +595,134 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     return mainClip;
   },
 
+  addTextClip: (template = 'plain', text = 'StudioForge Title') => {
+    const state = get();
+    const fps = Math.max(1, Math.round(state.project.settings.fps));
+    let textTrack = state.project.tracks.find((t) => t.type === 'text' && !t.locked) ?? null;
+    const snapshotTracks = state.project.tracks;
+    const createdTrackId = textTrack ? textTrack.id : `track_text_${Date.now().toString(36)}`;
+
+    if (!textTrack) {
+      textTrack = {
+        id: createdTrackId,
+        name: getNextTrackName(state.project.tracks, 'text'),
+        type: 'text',
+        index: state.project.tracks.filter((t) => t.type === 'text').length,
+        muted: false,
+        solo: false,
+        locked: false,
+        visible: true,
+        volumeDb: 0,
+        pan: 0,
+        clips: [],
+      };
+    }
+
+    const durationFrames = fps * 4;
+    const startFrame = resolveNonOverlappingStart(
+      textTrack.clips,
+      state.playheadFrame,
+      durationFrames,
+    );
+
+    const clip: TimelineClip = {
+      id: `txt_${Math.random().toString(36).slice(2, 10)}`,
+      assetId: 'text_builtin',
+      trackId: createdTrackId,
+      name: text.slice(0, 28) || 'Title',
+      type: 'text',
+      startFrame,
+      durationFrames,
+      sourceInFrame: 0,
+      sourceOutFrame: durationFrames,
+      speed: 1,
+      reverse: false,
+      transform: createDefaultTransform(),
+      crop: createDefaultCrop(),
+      volumeDb: 0,
+      pan: 0,
+      fadeInFrames: 0,
+      fadeOutFrames: 0,
+      effects: [],
+      keyframes: [],
+      groupId: null,
+      transitionIn: null,
+      transitionOut: null,
+      textConfig: createDefaultTextConfig(text, template),
+    };
+
+    const hadTrack = state.project.tracks.some((t) => t.id === createdTrackId);
+
+    get().executeCommand({
+      label: `Add ${template} title`,
+      execute: (doc) => {
+        const tracks = hadTrack ? doc.tracks : [textTrack!, ...doc.tracks];
+        return {
+          ...doc,
+          tracks: tracks.map((t) =>
+            t.id === createdTrackId
+              ? { ...t, clips: [...t.clips, clip].sort((a, b) => a.startFrame - b.startFrame) }
+              : t,
+          ),
+        };
+      },
+      undo: (doc) => ({
+        ...doc,
+        tracks: snapshotTracks,
+      }),
+    });
+
+    set({ selectedClipIds: [clip.id], selectedTrackId: createdTrackId });
+    return clip;
+  },
+
+  importSrtSubtitles: (srtContent) => {
+    const state = get();
+    const fps = state.project.settings.fps;
+    const existingTextTrack = state.project.tracks.find((t) => t.type === 'text' && !t.locked);
+    const targetTrackId = existingTextTrack ? existingTextTrack.id : `track_text_${Date.now().toString(36)}`;
+    const parsed = parseSrtToTextClips(srtContent, targetTrackId, fps);
+    if (parsed.length === 0) return 0;
+
+    const snapshotTracks = state.project.tracks;
+    const newTrack: Track | null = existingTextTrack
+      ? null
+      : {
+          id: targetTrackId,
+          name: getNextTrackName(state.project.tracks, 'text'),
+          type: 'text',
+          index: state.project.tracks.filter((t) => t.type === 'text').length,
+          muted: false,
+          solo: false,
+          locked: false,
+          visible: true,
+          volumeDb: 0,
+          pan: 0,
+          clips: [],
+        };
+
+    get().executeCommand({
+      label: `Import ${parsed.length} SRT subtitles`,
+      execute: (doc) => {
+        const tracks = newTrack ? [newTrack, ...doc.tracks] : doc.tracks;
+        return {
+          ...doc,
+          tracks: tracks.map((t) =>
+            t.id === targetTrackId
+              ? { ...t, clips: [...t.clips, ...parsed].sort((a, b) => a.startFrame - b.startFrame) }
+              : t,
+          ),
+        };
+      },
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+
+    set({ selectedTrackId: targetTrackId });
+    return parsed.length;
+  },
+
   selectClips: (clipIds, append = false) => {
     if (!append) {
-      // Automatically include linked group siblings when selecting a single clip
       const allClips = get().project.tracks.flatMap((t) => t.clips);
       const selectedSet = new Set(clipIds);
       for (const id of clipIds) {
@@ -771,8 +1001,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
     for (const src of state.clipboardClips) {
       const targetTrack =
-        findCompatibleTrack(workingTracks, src.type === 'audio' ? 'audio' : 'video', src.trackId) ??
-        findCompatibleTrack(workingTracks, src.type === 'audio' ? 'audio' : 'video');
+        findCompatibleTrack(workingTracks, src.type, src.trackId) ??
+        findCompatibleTrack(workingTracks, src.type);
       if (!targetTrack) continue;
 
       const offset = src.startFrame - minStart;
@@ -823,6 +1053,136 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     });
   },
 
+  extractAudioFromClip: (clipId) => {
+    const state = get();
+    const clip = state.project.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+    if (!clip || clip.type !== 'video') return;
+    const asset = state.project.assets.find((a) => a.id === clip.assetId);
+    if (!asset || (asset.audioChannels ?? 0) === 0) return;
+
+    const audioTrack = findCompatibleTrack(state.project.tracks, 'audio');
+    if (!audioTrack) return;
+    const start = resolveNonOverlappingStart(audioTrack.clips, clip.startFrame, clip.durationFrames);
+    const extracted: TimelineClip = {
+      ...clip,
+      id: `clip_${Math.random().toString(36).slice(2, 10)}`,
+      trackId: audioTrack.id,
+      type: 'audio',
+      startFrame: start,
+      groupId: null,
+    };
+    const snapshotTracks = state.project.tracks;
+    get().executeCommand({
+      label: `Extract audio from ${clip.name}`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) =>
+          t.id === audioTrack.id
+            ? { ...t, clips: [...t.clips, extracted].sort((a, b) => a.startFrame - b.startFrame) }
+            : t,
+        ),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  createFreezeFrameAtPlayhead: () => {
+    const state = get();
+    const cut = state.playheadFrame;
+    const fps = Math.max(1, Math.round(state.project.settings.fps));
+    const track = state.project.tracks.find(
+      (t) =>
+        t.type === 'video' &&
+        !t.locked &&
+        t.clips.some((c) => cut >= c.startFrame && cut < c.startFrame + c.durationFrames),
+    );
+    const clip = track?.clips.find((c) => cut >= c.startFrame && cut < c.startFrame + c.durationFrames);
+    if (!track || !clip) return false;
+
+    const freezeDuration = fps * 2;
+    const sourceFrameAtPlayhead =
+      clip.sourceInFrame + Math.round((cut - clip.startFrame) * clip.speed);
+    const start = resolveNonOverlappingStart(track.clips, clip.startFrame + clip.durationFrames, freezeDuration);
+
+    const freezeClip: TimelineClip = {
+      ...clip,
+      id: `freeze_${Math.random().toString(36).slice(2, 10)}`,
+      name: `${clip.name} (Freeze)`,
+      startFrame: start,
+      durationFrames: freezeDuration,
+      sourceInFrame: sourceFrameAtPlayhead,
+      sourceOutFrame: sourceFrameAtPlayhead + 1,
+      freezeFrame: true,
+      groupId: null,
+    };
+
+    const snapshotTracks = state.project.tracks;
+    get().executeCommand({
+      label: `Create freeze frame`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) =>
+          t.id === track.id
+            ? { ...t, clips: [...t.clips, freezeClip].sort((a, b) => a.startFrame - b.startFrame) }
+            : t,
+        ),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+    set({ selectedClipIds: [freezeClip.id] });
+    return true;
+  },
+
+  joinSelectedClips: () => {
+    const state = get();
+    if (state.selectedClipIds.length < 2) return false;
+    const selectedSet = new Set(state.selectedClipIds);
+
+    for (const track of state.project.tracks) {
+      if (track.locked) continue;
+      const chosen = track.clips
+        .filter((c) => selectedSet.has(c.id))
+        .sort((a, b) => a.startFrame - b.startFrame);
+      if (chosen.length < 2) continue;
+
+      const first = chosen[0];
+      const allSameAsset = chosen.every((c) => c.assetId === first.assetId && c.type === first.type);
+      if (!allSameAsset) continue;
+
+      const totalDuration = chosen.reduce((acc, c) => acc + c.durationFrames, 0);
+      const last = chosen[chosen.length - 1];
+      const merged: TimelineClip = {
+        ...first,
+        durationFrames: totalDuration,
+        sourceOutFrame: last.sourceOutFrame,
+      };
+      const removeIds = new Set(chosen.slice(1).map((c) => c.id));
+      const snapshotTracks = state.project.tracks;
+
+      get().executeCommand({
+        label: `Join ${chosen.length} clips`,
+        execute: (doc) => ({
+          ...doc,
+          tracks: doc.tracks.map((t) =>
+            t.id === track.id
+              ? {
+                  ...t,
+                  clips: t.clips
+                    .filter((c) => !removeIds.has(c.id))
+                    .map((c) => (c.id === first.id ? merged : c)),
+                }
+              : t,
+          ),
+        }),
+        undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+      });
+      set({ selectedClipIds: [merged.id] });
+      return true;
+    }
+
+    return false;
+  },
+
   updateClipProperties: (clipId, patch, label = 'Update clip') => {
     const snapshotTracks = get().project.tracks;
     get().executeCommand({
@@ -832,6 +1192,205 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         tracks: doc.tracks.map((t) => ({
           ...t,
           clips: t.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  addEffectToClip: (clipId, definitionId) => {
+    const instance = createEffectInstance(definitionId);
+    if (!instance) return;
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: `Add effect ${instance.name}`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId ? { ...c, effects: [...c.effects, instance] } : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  toggleClipEffect: (clipId, effectId) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: 'Toggle effect',
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? {
+                  ...c,
+                  effects: c.effects.map((fx) =>
+                    fx.id === effectId ? { ...fx, enabled: !fx.enabled } : fx,
+                  ),
+                }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  updateClipEffectParam: (clipId, effectId, paramKey, value) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: 'Adjust effect parameter',
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? {
+                  ...c,
+                  effects: c.effects.map((fx) =>
+                    fx.id === effectId
+                      ? {
+                          ...fx,
+                          params: {
+                            ...fx.params,
+                            [paramKey]: { ...fx.params[paramKey], value },
+                          },
+                        }
+                      : fx,
+                  ),
+                }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  moveClipEffect: (clipId, effectId, direction) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: 'Reorder effect',
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) => {
+            if (c.id !== clipId) return c;
+            const idx = c.effects.findIndex((fx) => fx.id === effectId);
+            const targetIdx = idx + direction;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= c.effects.length) return c;
+            const copy = [...c.effects];
+            const [item] = copy.splice(idx, 1);
+            copy.splice(targetIdx, 0, item);
+            return { ...c, effects: copy };
+          }),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  removeClipEffect: (clipId, effectId) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: 'Remove effect',
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? { ...c, effects: c.effects.filter((fx) => fx.id !== effectId) }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  setClipTransition: (clipId, edge, transition) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: transition ? `Set ${edge} transition` : `Remove ${edge} transition`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? {
+                  ...c,
+                  transitionIn: edge === 'in' ? transition : c.transitionIn,
+                  transitionOut: edge === 'out' ? transition : c.transitionOut,
+                }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  upsertClipKeyframe: (clipId, property, frame, value, easing = 'linear') => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: `Keyframe ${property}`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? { ...c, keyframes: upsertKeyframePoint(c.keyframes, property, frame, value, easing) }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  removeClipKeyframe: (clipId, property, pointId) => {
+    const snapshotTracks = get().project.tracks;
+    get().executeCommand({
+      label: `Remove keyframe`,
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId
+              ? { ...c, keyframes: removeKeyframePoint(c.keyframes, property, pointId) }
+              : c,
+          ),
+        })),
+      }),
+      undo: (doc) => ({ ...doc, tracks: snapshotTracks }),
+    });
+  },
+
+  applyKenBurnsToClip: (clipId) => {
+    const state = get();
+    const clip = state.project.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+    if (!clip) return;
+    const snapshotTracks = state.project.tracks;
+    const kb = buildKenBurnsKeyframes(clip.durationFrames);
+
+    get().executeCommand({
+      label: 'Apply Ken Burns pan & zoom',
+      execute: (doc) => ({
+        ...doc,
+        tracks: doc.tracks.map((t) => ({
+          ...t,
+          clips: t.clips.map((c) => (c.id === clipId ? { ...c, keyframes: kb } : c)),
         })),
       }),
       undo: (doc) => ({ ...doc, tracks: snapshotTracks }),

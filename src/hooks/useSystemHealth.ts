@@ -16,25 +16,43 @@ export function useSystemHealth() {
 
     const api = getStudioForgeAPI();
     let cleanupThumb: () => void = () => {};
+    let cleanupProxy: () => void = () => {};
+
     if (api) {
       cleanupThumb = api.media.onThumbnailReady((ev) => {
         useProjectStore.getState().updateAssetThumbnail(ev.assetId, ev.thumbnailPath);
+      });
+      cleanupProxy = api.media.onProxyStatus((ev) => {
+        useSystemStore.getState().setProxyEvent(ev);
+        useProjectStore
+          .getState()
+          .updateAssetProxyStatus(ev.assetId, ev.status, ev.proxyPath);
       });
       void api.project.getRecent().then((recent) => {
         useProjectStore.getState().setRecentProjects(recent);
       });
     }
 
-    const interval = window.setInterval(() => {
+    const metricsInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshMetrics();
       }
     }, HARDWARE_OPTIMIZATION_DEFAULTS.metricsPollIntervalMs);
 
+    const autosaveInterval = window.setInterval(() => {
+      if (!api) return;
+      const projState = useProjectStore.getState();
+      if (projState.isDirty) {
+        void api.project.autosave(projState.project);
+      }
+    }, 60_000);
+
     return () => {
       cleanupSystem();
       cleanupThumb();
-      window.clearInterval(interval);
+      cleanupProxy();
+      window.clearInterval(metricsInterval);
+      window.clearInterval(autosaveInterval);
     };
   }, [bootstrap, refreshMetrics]);
 }

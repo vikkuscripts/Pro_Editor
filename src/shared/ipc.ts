@@ -1,4 +1,5 @@
-import type { MediaType, ProjectDocument } from './project';
+import type { ProxyProfileId } from './hardware';
+import type { MediaAsset, MediaType, ProjectDocument } from './project';
 
 export const IPC_CHANNELS = {
   WINDOW_MINIMIZE: 'window:minimize',
@@ -13,20 +14,39 @@ export const IPC_CHANNELS = {
   DIALOG_OPEN_PROJECT: 'dialog:open-project',
   DIALOG_SAVE_PROJECT: 'dialog:save-project',
   DIALOG_SELECT_EXPORT_FILE: 'dialog:select-export-file',
+  DIALOG_OPEN_LUT: 'dialog:open-lut',
+  DIALOG_OPEN_SRT: 'dialog:open-srt',
+  DIALOG_SAVE_SRT: 'dialog:save-srt',
+  DIALOG_SELECT_FOLDER: 'dialog:select-folder',
 
   SYSTEM_GET_CAPABILITIES: 'system:get-capabilities',
   SYSTEM_REFRESH_CAPABILITIES: 'system:refresh-capabilities',
   SYSTEM_GET_METRICS: 'system:get-metrics',
   SYSTEM_GET_JOBS: 'system:get-jobs',
+  SYSTEM_GET_CACHE_INFO: 'system:get-cache-info',
+  SYSTEM_CLEAR_CACHE: 'system:clear-cache',
 
   MEDIA_IMPORT_PATHS: 'media:import-paths',
   MEDIA_VERIFY_ASSETS: 'media:verify-assets',
   MEDIA_RELINK_ASSET: 'media:relink-asset',
   MEDIA_THUMBNAIL_READY: 'media:thumbnail-ready',
+  MEDIA_GENERATE_PROXY: 'media:generate-proxy',
+  MEDIA_CANCEL_PROXY: 'media:cancel-proxy',
+  MEDIA_PROXY_STATUS: 'media:proxy-status',
+  MEDIA_GET_WAVEFORM: 'media:get-waveform',
 
   PROJECT_SAVE: 'project:save',
   PROJECT_OPEN: 'project:open',
   PROJECT_GET_RECENT: 'project:get-recent',
+  PROJECT_AUTOSAVE: 'project:autosave',
+  PROJECT_CHECK_RECOVERY: 'project:check-recovery',
+  PROJECT_DISCARD_RECOVERY: 'project:discard-recovery',
+  PROJECT_COLLECT_ASSETS: 'project:collect-assets',
+
+  EXPORT_CHECK_EXISTS: 'export:check-exists',
+  EXPORT_START: 'export:start',
+  EXPORT_CANCEL: 'export:cancel',
+  EXPORT_PROGRESS: 'export:progress',
 } as const;
 
 export interface WindowState {
@@ -58,7 +78,7 @@ export interface OpenFolderResult {
 
 export interface SaveDialogRequest {
   defaultName?: string;
-  extension?: 'sfproj' | 'mp4' | 'mov' | 'mkv' | 'webm' | 'mp3' | 'wav' | 'aac';
+  extension?: 'sfproj' | 'mp4' | 'mov' | 'mkv' | 'webm' | 'mp3' | 'wav' | 'aac' | 'srt';
 }
 
 export interface SaveDialogResult {
@@ -78,7 +98,7 @@ export interface ImportMediaError {
 }
 
 export interface ImportMediaResult {
-  assets: import('./project').MediaAsset[];
+  assets: MediaAsset[];
   errors: ImportMediaError[];
 }
 
@@ -94,13 +114,35 @@ export interface RelinkAssetRequest {
 
 export interface RelinkAssetResult {
   canceled: boolean;
-  asset: import('./project').MediaAsset | null;
+  asset: MediaAsset | null;
   error?: string;
 }
 
 export interface ThumbnailReadyEvent {
   assetId: string;
   thumbnailPath: string;
+}
+
+export interface GenerateProxyRequest {
+  assetId: string;
+  filePath: string;
+  profile: ProxyProfileId;
+  useHardwareEncoder: boolean;
+}
+
+export interface ProxyStatusEvent {
+  assetId: string;
+  status: MediaAsset['proxyStatus'];
+  proxyPath: string | null;
+  progress: number;
+  error?: string;
+}
+
+export interface WaveformData {
+  assetId: string;
+  peaks: number[];
+  durationSeconds: number;
+  peaksPerSecond: number;
 }
 
 export interface SaveProjectRequest {
@@ -126,11 +168,72 @@ export interface OpenProjectResult {
   error?: string;
 }
 
+export interface RecoveryCheckResult {
+  hasRecovery: boolean;
+  project: ProjectDocument | null;
+  savedAt: string | null;
+}
+
+export interface CollectAssetsResult {
+  canceled: boolean;
+  targetFolder: string | null;
+  copiedCount: number;
+  projectFilePath: string | null;
+  project: ProjectDocument | null;
+  error?: string;
+}
+
 export interface RecentProjectEntry {
   id: string;
   name: string;
   filePath: string;
   lastOpenedAt: string;
+}
+
+export interface SrtDialogResult {
+  canceled: boolean;
+  content: string | null;
+  filePath: string | null;
+  error?: string;
+}
+
+export interface CacheInfo {
+  cacheRoot: string;
+  thumbnailsBytes: number;
+  proxiesBytes: number;
+  waveformsBytes: number;
+  totalBytes: number;
+}
+
+export interface ExportJobConfig {
+  jobId: string;
+  outputPath: string;
+  container: 'mp4' | 'mov' | 'mkv' | 'webm' | 'mp3' | 'wav' | 'aac';
+  videoCodec: 'h264' | 'h265' | 'vp9' | null;
+  audioCodec: 'aac' | 'mp3' | 'pcm' | 'opus';
+  width: number;
+  height: number;
+  fps: number;
+  crf: number;
+  videoBitrateKbps?: number;
+  audioBitrateKbps: number;
+  preset: 'ultrafast' | 'veryfast' | 'medium' | 'slow';
+  useHardwareAcceleration: boolean;
+  threads: number;
+  audioOnly: boolean;
+}
+
+export interface ExportProgressEvent {
+  jobId: string;
+  status: 'queued' | 'running' | 'completed' | 'canceled' | 'failed';
+  progressPercent: number;
+  outTimeSeconds: number;
+  totalDurationSeconds: number;
+  fps: number;
+  speedMultiplier: number;
+  etaSeconds: number | null;
+  outputPath: string;
+  error?: string;
 }
 
 export interface MediaCapabilities {
@@ -214,17 +317,34 @@ export interface StudioForgeAPI {
     openProject: () => Promise<OpenDialogResult>;
     saveProject: (options?: SaveDialogRequest) => Promise<SaveDialogResult>;
     selectExportFile: (options?: SaveDialogRequest) => Promise<SaveDialogResult>;
+    openLut: () => Promise<OpenDialogResult>;
+    openSrt: () => Promise<SrtDialogResult>;
+    saveSrt: (content: string, defaultName?: string) => Promise<SaveDialogResult>;
   };
   media: {
     importPaths: (request: ImportMediaRequest) => Promise<ImportMediaResult>;
     verifyAssets: (filePaths: string[]) => Promise<VerifyAssetsResult>;
     relinkAsset: (request: RelinkAssetRequest) => Promise<RelinkAssetResult>;
     onThumbnailReady: (callback: (event: ThumbnailReadyEvent) => void) => () => void;
+    generateProxy: (request: GenerateProxyRequest) => Promise<{ accepted: boolean }>;
+    cancelProxy: (assetId: string) => Promise<boolean>;
+    onProxyStatus: (callback: (event: ProxyStatusEvent) => void) => () => void;
+    getWaveform: (assetId: string, filePath: string) => Promise<WaveformData>;
   };
   project: {
     save: (request: SaveProjectRequest) => Promise<SaveProjectResult>;
     open: (request?: OpenProjectRequest) => Promise<OpenProjectResult>;
     getRecent: () => Promise<RecentProjectEntry[]>;
+    autosave: (project: ProjectDocument) => Promise<boolean>;
+    checkRecovery: () => Promise<RecoveryCheckResult>;
+    discardRecovery: () => Promise<void>;
+    collectAssets: (project: ProjectDocument) => Promise<CollectAssetsResult>;
+  };
+  export: {
+    checkExists: (filePath: string) => Promise<boolean>;
+    start: (project: ProjectDocument, config: ExportJobConfig) => Promise<{ started: boolean; error?: string }>;
+    cancel: (jobId: string) => Promise<boolean>;
+    onProgress: (callback: (event: ExportProgressEvent) => void) => () => void;
   };
   files: {
     getPathForFile: (file: File) => string;
@@ -234,5 +354,7 @@ export interface StudioForgeAPI {
     refreshCapabilities: () => Promise<MediaCapabilities>;
     getMetrics: () => Promise<SystemMetrics>;
     getJobs: () => Promise<JobQueueSnapshot>;
+    getCacheInfo: () => Promise<CacheInfo>;
+    clearCache: () => Promise<CacheInfo>;
   };
 }

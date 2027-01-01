@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type MediaCategoryFilter = 'all' | 'video' | 'audio' | 'image' | 'project';
 export type MediaViewMode = 'grid' | 'list';
-export type InspectorTab = 'properties' | 'effects' | 'audio' | 'keyframes';
+export type InspectorTab = 'properties' | 'effects' | 'audio' | 'keyframes' | 'mixer';
 export type TimelineTool = 'select' | 'razor';
 export type PreviewZoomMode = 'fit' | '0.5' | '1' | '2';
 
@@ -26,6 +26,7 @@ interface WorkspaceState {
   previewZoom: PreviewZoomMode;
   timelinePixelsPerFrame: number;
   settingsModalOpen: boolean;
+  exportModalOpen: boolean;
   openMenuId: string | null;
   notice: StatusNotice | null;
 
@@ -43,6 +44,7 @@ interface WorkspaceState {
   setTimelinePixelsPerFrame: (ppf: number) => void;
   zoomTimelineBy: (factor: number) => void;
   setSettingsModalOpen: (open: boolean) => void;
+  setExportModalOpen: (open: boolean) => void;
   setOpenMenuId: (menuId: string | null) => void;
   showNotice: (tone: StatusNotice['tone'], message: string) => void;
   dismissNotice: () => void;
@@ -54,8 +56,8 @@ function clamp(val: number, min: number, max: number): number {
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   leftPanelWidth: 290,
-  rightPanelWidth: 310,
-  bottomPanelHeight: 270,
+  rightPanelWidth: 330,
+  bottomPanelHeight: 275,
   mediaCategory: 'all',
   mediaViewMode: 'grid',
   mediaSearchQuery: '',
@@ -66,11 +68,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   previewZoom: 'fit',
   timelinePixelsPerFrame: 2.2,
   settingsModalOpen: false,
+  exportModalOpen: false,
   openMenuId: null,
   notice: null,
 
   setLeftPanelWidth: (width) => set({ leftPanelWidth: clamp(width, 220, 480) }),
-  setRightPanelWidth: (width) => set({ rightPanelWidth: clamp(width, 240, 480) }),
+  setRightPanelWidth: (width) => set({ rightPanelWidth: clamp(width, 250, 520) }),
   setBottomPanelHeight: (height) => set({ bottomPanelHeight: clamp(height, 190, 520) }),
   setMediaCategory: (mediaCategory) => set({ mediaCategory }),
   setMediaViewMode: (mediaViewMode) => set({ mediaViewMode }),
@@ -87,8 +90,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ timelinePixelsPerFrame: clamp(Number(next.toFixed(3)), 0.15, 16) });
   },
   setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
+  setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setOpenMenuId: (openMenuId) => set({ openMenuId }),
-  showNotice: (tone, message) =>
-    set({ notice: { id: Date.now(), tone, message } }),
+  showNotice: (tone, message) => set({ notice: { id: Date.now(), tone, message } }),
   dismissNotice: () => set({ notice: null }),
 }));

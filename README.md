@@ -1,36 +1,19 @@
 # StudioForge — Personal Video Editing Studio
 
-A local-first, non-destructive, non-linear desktop video editor built for Windows using **Electron**, **React**, **TypeScript**, **Vite**, **Tailwind CSS**, **Zustand**, and native **FFmpeg / FFprobe**.
+A local-first, non-destructive, non-linear desktop video editor built for Windows using **Electron**, **React**, **TypeScript**, **Vite**, **Tailwind CSS**, **Zustand**, **WaveSurfer.js**, **sql.js**, and native **FFmpeg / FFprobe**.
 
 Designed specifically to run reliably on personal Windows hardware (**8 GB RAM · Intel Core i3 · Intel integrated graphics**) without cloud accounts, telemetry, subscriptions, or external API dependencies.
 
 ---
 
-## Architecture Overview
+## Core Capabilities
 
-StudioForge enforces a strict separation between the desktop runtime, the React UI, and media processing:
-
-1. **Electron Main Process (`electron/`)**
-   - Manages window lifecycle (`electron/main.ts`), single-instance locking, native file/folder/save dialogs (`electron/ipc/dialogHandlers.ts`), and system telemetry (`electron/services/system/resourceMonitor.ts`).
-   - Serves imported local media files and disk-cached thumbnails over an allowlisted `studioforge-media://` protocol with HTTP `Range` byte streaming (never loading whole videos into RAM).
-   - Runs native `ffmpeg` and `ffprobe` via `child_process.spawn` with argument arrays (`shell: false`) for metadata probing and background JPEG thumbnail caching (`electron/services/media/`, `electron/services/thumbnails/`, `electron/services/ffprobe/`).
-   - Persists media metadata cache and recent `.sfproj` projects locally in SQLite (`sql.js`) under Electron `userData`.
-   - Includes a central background job scheduler (`electron/services/system/jobScheduler.ts`) limited to **1 heavy job at a time** with memory-pressure throttling.
-2. **Preload Security Boundary (`electron/preload.ts`)**
-   - Uses `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
-   - Exposes only the typed `window.studioforge` bridge validated by `electron/ipc/validators.ts` plus `webUtils.getPathForFile` for desktop drag-and-drop.
-3. **Renderer Workspace (`src/`)**
-   - Dark charcoal NLE studio inspired by Premiere Pro, DaVinci Resolve, and CapCut (`src/components/`).
-   - State managed with **Zustand** and an explicit **Command/History** undo/redo engine (`src/engine/timeline/commandHistory.ts`).
-   - Integer frame-accurate timeline clip operations (`src/engine/timeline/clipOperations.ts`) supporting drag-drop placement, trimming, razor/playhead splitting, ripple deletion, snapping, and baseline HTML5 multi-layer preview.
-
----
-
-## Prerequisites
-
-- **Windows 10 / 11**
-- **Node.js** `v20+` and **npm** `10+`
-- **FFmpeg** & **FFprobe** available on `PATH` (or in `C:\ffmpeg\bin\`, or via `STUDIOFORGE_FFMPEG_PATH` / `STUDIOFORGE_FFPROBE_PATH`)
+- **Media Import & Management:** Import video (`MP4, MOV, MKV, AVI, WebM, M4V`), audio (`MP3, WAV, AAC, FLAC, M4A, OGG`), and images (`JPG, PNG, WebP, GIF, BMP, TIFF`) via native dialogs or Windows Explorer drag-and-drop. FFprobe extracts exact metadata cached in local SQLite (`sql.js`) alongside disk-cached JPEG thumbnails and audio waveform peaks.
+- **Multitrack Timeline Editing:** Video, Audio, and Text tracks with drag-and-drop placement, linked audio/video clips, horizontal/cross-track moving, snapping, left/right trimming, Razor (`C`) and Playhead (`Ctrl+K`) splitting, ripple delete, duplicate, copy/paste, clip join, freeze frames, markers, and Command-History Undo/Redo.
+- **Proxy Editing & Hardware Optimization:** 1 heavy background job at a time via `CentralJobScheduler`, memory-pressure throttling, 360p/540p (`960x540` default)/720p H.264 proxies, and verified Intel Quick Sync Video (`h264_qsv`) capability detection with automatic `libx264` (`veryfast`) fallback.
+- **Audio Mixing & Waveforms:** Cached FFmpeg peak arrays rendered with **WaveSurfer.js** and timeline peak strips, per-track gain/pan/mute/solo Audio Mixer, Master Output fader, live Stereo Peak Meter, fade-in/out, detach audio, and FFmpeg DSP filters (Bass/Treble EQ, High-Pass, Low-Pass, Compressor, Noise Gate, Echo, Loudness Normalize).
+- **Effects, Transitions, Text & Keyframes:** Transform, crop, flip, reverse, color grading, blur, sharpen, vignette, grayscale, sepia, film grain, pixelate, RGB split, chroma key, `.cube`/`.3dl` 3D LUTs, 9 transition types, Title/Lower-Third presets, `.srt` subtitle import/export, and keyframe interpolation (`linear`, `ease-in`, `ease-out`, `ease-in-out`, Ken Burns).
+- **Native FFmpeg Export & Crash Recovery:** Real `-filter_complex` rendering for MP4/MOV/MKV/WebM/MP3/WAV/AAC with live percentage/FPS/speed/ETA/cancel, overwrite confirmation, 60-second autosave recovery, cache cleanup, and portable project asset collection.
 
 ---
 
@@ -40,35 +23,31 @@ StudioForge enforces a strict separation between the desktop runtime, the React 
 # 1. Install dependencies
 npm install
 
-# 2. Run in development mode (Vite localhost + Electron window)
-npm run dev
-
-# 3. Typecheck both renderer and Electron bundles
-npm run typecheck
-
-# 4. Run unit tests (Vitest)
-npm test
-
-# 5. Build production bundles (dist/ + dist-electron/)
+# 2. Typecheck & build production bundles (dist/ + dist-electron/)
 npm run build
 
-# 6. Run built Electron desktop app
+# 3. Launch StudioForge desktop app
 npm start
 
-# 7. Run Playwright Electron end-to-end verification
+# 4. Development mode (Vite localhost + Electron)
+npm run dev
+
+# 5. Run unit & real FFmpeg render tests (Vitest)
+npm test
+
+# 6. Run Playwright Electron end-to-end tests
 npm run test:e2e
+
+# 7. Package Windows installer/portable build (uses electron-builder.yml)
+npm run package:win
 ```
 
 ---
 
-## Local-First & Security Guarantees
+## Security & Local-First Design
 
-- Zero cloud databases, logins, analytics, or external network requests.
-- Non-destructive editing design: original media files are never altered.
-- Strict Electron sandboxing (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), origin verification on every IPC call, and sanitized dialog/path handling.
-
----
-
-## Third-Party Tool Notices
-
-- Video/audio probing and rendering rely on locally installed **FFmpeg** and **FFprobe** binaries (external processes invoked via `child_process.spawn`).
+- Zero logins, cloud databases, analytics, or external API requests.
+- Electron renderer runs with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
+- Imported local files and disk caches stream through an allowlisted `studioforge-media://` protocol with HTTP byte-range support (`Range: bytes=...`).
+- All `ffmpeg` and `ffprobe` processes execute via `child_process.spawn` with explicit argument arrays (`shell: false`).
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for license notices and milestone status.
